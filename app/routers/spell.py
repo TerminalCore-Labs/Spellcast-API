@@ -5,8 +5,8 @@ from app.models.spell import Spell, SpellReview
 from app.integrations.alchemy import get_db
 from fastapi import APIRouter, Depends, Request, HTTPException
 from app.models.user import Users
-from uuid import uuid4
-from app.integrations.boto3 import generate_presigned_url
+from uuid import uuid4, UUID
+from app.integrations.boto3 import generate_presigned_url, copy_object
 from app.config import AWS_S3_BUCKET
 
 router = APIRouter(prefix="/spells", tags=["spells"])
@@ -60,22 +60,18 @@ async def create_spell(request: Request, db: Session = Depends(get_db)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.post("/{spell_id}/transcription")
-async def transcription(spell_id: str, request: Request, db: Session = Depends(get_db)):
+@router.post("/{spell_id}/transcribe")
+async def transcribe(spell_id: UUID, request: Request, db: Session = Depends(get_db)):
     user_id = request.state.user.get('id')
     user= db.query(Users).filter(Users.id == user_id).first()
-    if not user:
+    if not user:    
         raise HTTPException(status_code=404, detail="User not found")
 
-    body = await request.json()
-    name = body.get('name')
-    type = body.get('type')
-
     spell = db.query(Spell).filter(Spell.id == spell_id).first()
-    key = f"{type}/{uuid4()}-{name}"
-    new_spell_id = uuid4()
     if not spell:
         raise HTTPException(status_code=404, detail="Spell doesn't exist")
+    key = f"{spell.type}/{uuid4()}-{spell.name}"
+    new_spell_id = uuid4()
 
     grimoire = db.query(Grimoire).filter(Grimoire.user_id == user_id).first()
     if grimoire: 
@@ -84,26 +80,29 @@ async def transcription(spell_id: str, request: Request, db: Session = Depends(g
         spell_grimoire = None
     if spell.visibility == 'public' and spell.review_status == 'approved' or spell_grimoire:
         try:
-            url = generate_presigned_url(key, content_type=type)
+            source_key = spell.file_path.split(f"https://{AWS_S3_BUCKET}.s3.amazonaws.com/", 1)[1]
+            copy_object(source_key, key)
             new_spell = Spell(
                 id = new_spell_id,
-                name = name,
-                type = type,
+                name = spell.name,
+                type = spell.type,
                 file_path = f"https://{AWS_S3_BUCKET}.s3.amazonaws.com/{key}",
                 visibility = "private",
                 review_status = "none",
                 root_spell_id = spell.root_spell_id,
-                transcribed_from = spell.id
+                transcribed_from = spell.id,
+                description= spell.description,
+                author= spell.author,
+                tags= spell.tags,
+                language = spell.language,
             )
 
             db.add(new_spell)
-            db.commit()
-            db.refresh(new_spell)
 
             if not grimoire:
                 grimoire = Grimoire(user_id=user_id)
                 db.add(grimoire)
-                db.commit()
+                db.flush()
                 db.refresh(grimoire)
             
             spell_grimoire = SpellGrimoire(
@@ -112,15 +111,16 @@ async def transcription(spell_id: str, request: Request, db: Session = Depends(g
             )
             db.add(spell_grimoire)
             db.commit()
-            return({'spell': new_spell,'uploadUrl': url})
+            db.refresh(new_spell)
+            return({'spell': new_spell})
 
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
     else:
-        raise HTTPException(status_code=403, detail="Cannot transcript this spell")
+        raise HTTPException(status_code=403, detail="Cannot transcribe this spell")
 
 @router.patch("/{spell_id}/visibility")
-async def set_visibility(spell_id: str, request: Request, db: Session = Depends(get_db)):
+async def set_visibility(spell_id: UUID, request: Request, db: Session = Depends(get_db)):
     user_id = request.state.user.get('id')
     user= db.query(Users).filter(Users.id == user_id).first()
 
@@ -141,9 +141,12 @@ async def set_visibility(spell_id: str, request: Request, db: Session = Depends(
     else:
         spell_grimoire = None
     if spell_grimoire:
-        if visibility=="private":
+        if visibility == 'private' and spell.visibility == 'public' and spell.review_status == 'pending':
             spell.visibility = visibility
-        elif visibility=="public":
+            spell.review_status= 'none'
+            spell_review = db.query(SpellReview).filter(SpellReview.spell_id == spell.id, SpellReview.status == 'pending').first()
+            spell_review.status = 'withdrawn'
+        elif visibility=="public" and spell.review_status == "none":
             spell.visibility= 'public'
             spell.review_status='pending'
             new_review = SpellReview(
@@ -151,6 +154,8 @@ async def set_visibility(spell_id: str, request: Request, db: Session = Depends(
                 submitted_by=user.id,
             )
             db.add(new_review)
+        else:
+            raise HTTPException(status_code=403, detail="Not allowed to modify this spell")
         db.commit()
     else:
         raise HTTPException(status_code=403, detail="Not allowed to modify this spell")

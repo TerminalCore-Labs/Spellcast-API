@@ -45,3 +45,12 @@ def generate_presigned_url(key: str, content_type: str, expires: int = 3600):
         },
         ExpiresIn=expires
     )
+
+def copy_object(source_key: str, destination_key: str):
+    s3_client.copy_object(
+        Bucket = AWS_S3_BUCKET,
+        CopySource= {"Bucket": AWS_S3_BUCKET, "Key": source_key},
+        Key =destination_key,
+        ACL= "private"
+    )
+    return True
