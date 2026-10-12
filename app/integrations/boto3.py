@@ -19,7 +19,7 @@ def upload_file(file_obj, key: str):
     return True
 
 
-def generate_presigned_url(key: str, expires: int = 3600):
+def get_presigned_url(key: str, expires: int = 3600):
     url = s3_client.generate_presigned_url(
         "get_object",
         Params={"Bucket": AWS_S3_BUCKET, "Key": key},
@@ -45,12 +45,3 @@ def generate_presigned_url(key: str, content_type: str, expires: int = 3600):
         },
         ExpiresIn=expires
     )
-
-def copy_object(source_key: str, destination_key: str):
-    s3_client.copy_object(
-        Bucket = AWS_S3_BUCKET,
-        CopySource= {"Bucket": AWS_S3_BUCKET, "Key": source_key},
-        Key =destination_key,
-        ACL= "private"
-    )
-    return True
