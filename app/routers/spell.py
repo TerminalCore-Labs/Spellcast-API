@@ -8,6 +8,8 @@ from app.models.user import Users
 from uuid import uuid4, UUID
 from app.integrations.boto3 import generate_presigned_url, get_presigned_url
 from app.config import AWS_S3_BUCKET
+from urllib.parse import urlparse
+
 
 router = APIRouter(prefix="/spells", tags=["spells"])
 
@@ -47,11 +49,7 @@ async def create_spell(request: Request, db: Session = Depends(get_db)):
         spell = db.query(Spell).filter(Spell.id == transcribed_from).first()
         if not spell:
             raise HTTPException(status_code=404, detail="Spell doesn't exist")
-        if grimoire: 
-            spell_grimoire = db.query(SpellGrimoire).filter(SpellGrimoire.grimoire_id == grimoire.id, SpellGrimoire.spell_id == spell.id).first()
-        else:
-            spell_grimoire = None
-        if spell.visibility == 'public' and spell.review_status == 'approved' or spell_grimoire:
+        if spell.visibility == 'public' and spell.review_status == 'approved':
             spell_id = spell.root_spell_id
         else:
             raise HTTPException(status_code=403, detail="Cannot transcribe this spell")
@@ -101,14 +99,9 @@ async def transcribe(spell_id: UUID, request: Request, db: Session = Depends(get
     if not spell:
         raise HTTPException(status_code=404, detail="Spell doesn't exist")
 
-    grimoire = db.query(Grimoire).filter(Grimoire.user_id == user_id).first()
-    if grimoire: 
-        spell_grimoire = db.query(SpellGrimoire).filter(SpellGrimoire.grimoire_id == grimoire.id, SpellGrimoire.spell_id == spell.id).first()
-    else:
-        spell_grimoire = None
-    if spell.visibility == 'public' and spell.review_status == 'approved' or spell_grimoire:
+    if spell.visibility == 'public' and spell.review_status == 'approved':
         try:
-            key_path = spell.file_path.split(f'https://{AWS_S3_BUCKET}.s3.amazonaws.com/')[1]
+            key_path = urlparse(spell.file_path).path.lstrip('/')
             presigned_url= get_presigned_url(key_path)
             return({'presigned_url': presigned_url})
 
@@ -142,8 +135,12 @@ async def set_visibility(spell_id: UUID, request: Request, db: Session = Depends
         if visibility == 'private' and spell.visibility == 'public' and spell.review_status == 'pending':
             spell.visibility = visibility
             spell.review_status= 'none'
+            
             spell_review = db.query(SpellReview).filter(SpellReview.spell_id == spell.id, SpellReview.status == 'pending').first()
-            spell_review.status = 'withdrawn'
+            if spell_review:
+                spell_review.status = 'withdrawn'
+            else:
+                raise HTTPException(status_code=403, detail="The revision from this spell has been revoked")
         elif visibility=="public" and spell.review_status == "none":
             spell.visibility= 'public'
             spell.review_status='pending'
