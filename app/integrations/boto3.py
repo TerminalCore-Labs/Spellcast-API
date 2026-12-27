@@ -1,6 +1,9 @@
 import boto3
 from app.config import AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_S3_BUCKET
 
+min_bytes= 1024
+max_bytes= 52428800
+
 s3_client = boto3.client(
     "s3",
     aws_access_key_id=AWS_ACCESS_KEY_ID,
@@ -19,7 +22,7 @@ def upload_file(file_obj, key: str):
     return True
 
 
-def generate_presigned_url(key: str, expires: int = 3600):
+def get_presigned_url(key: str, expires: int = 3600):
     url = s3_client.generate_presigned_url(
         "get_object",
         Params={"Bucket": AWS_S3_BUCKET, "Key": key},
@@ -44,4 +47,16 @@ def generate_presigned_url(key: str, content_type: str, expires: int = 3600):
             "ContentType": content_type  
         },
         ExpiresIn=expires
+    )
+
+def generate_presigned_post(key: str, content_type:str, expires: int= 3600):
+    return s3_client.generate_presigned_post(
+        Bucket=AWS_S3_BUCKET,
+        Key=key,
+        Fields= {"Content-Type": content_type},
+        Conditions= [
+            {"Content-Type": content_type},
+            ["content-length-range", min_bytes, max_bytes],
+        ],
+        ExpiresIn=expires,
     )
