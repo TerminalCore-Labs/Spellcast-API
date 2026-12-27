@@ -13,7 +13,7 @@ from uuid import uuid4
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from app.config import AWS_S3_BUCKET
 from app.models.spell import Spell, SpellGrimoire
-from app.models.user import Users
+from app.models.user import Users, UserSubscription
 from app.models.user import Grimoire
 
 @compiles(JSONB, 'sqlite')
@@ -134,3 +134,11 @@ def make_spell_grimoire(spellId, grimoireId):
         grimoire_id= grimoireId
     )
     return test_spell_grimoire
+
+def make_subscription(userId, plan):
+    test_user_subscription= UserSubscription(
+        user_id=userId,
+        plan= plan
+    )
+    return test_user_subscription
+

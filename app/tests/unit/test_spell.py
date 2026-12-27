@@ -1,4 +1,4 @@
-from app.tests.unit.conftest import client, db, make_spell, make_user, make_grimoire, make_spell_grimoire
+from app.tests.unit.conftest import client, db, make_spell, make_user, make_grimoire, make_spell_grimoire, make_subscription
 from uuid import uuid4
 from app.models.spell import SpellReview
 
@@ -40,6 +40,8 @@ def test_spell_true(client, db):
     test_user= make_user()
     db.add(test_user)
     db.commit()
+    test_user_subscription= make_subscription(test_user.id, 'subscriber')
+    db.add(test_user_subscription)
 
     test_spell = make_spell('public', 'approved', new_spell_id )
     db.add(test_spell)
@@ -52,6 +54,9 @@ def test_spell_desapproved(client, db):
     test_user= make_user()
     db.add(test_user)
     db.commit()
+
+    test_user_subscription= make_subscription(test_user.id, 'subscriber')
+    db.add(test_user_subscription)
 
     test_spell = make_spell('public', 'pending', new_spell_id )
     db.add(test_spell)

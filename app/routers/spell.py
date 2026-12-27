@@ -6,7 +6,7 @@ from app.integrations.alchemy import get_db
 from fastapi import APIRouter, Depends, Request, HTTPException
 from app.models.user import Users
 from uuid import uuid4, UUID
-from app.integrations.boto3 import generate_presigned_url, get_presigned_url
+from app.integrations.boto3 import generate_presigned_post, get_presigned_url
 from app.config import AWS_S3_BUCKET
 from urllib.parse import urlparse
 
@@ -36,57 +36,62 @@ async def create_spell(request: Request, db: Session = Depends(get_db)):
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    body = await request.json()
-    name = body.get('name')
-    type = body.get('type')
-    transcribed_from = body.get('transcribed_from')
+    if user.subscription is not None and user.subscription.plan == 'subscriber':
+        body = await request.json()
+        name = body.get('name')
+        type = body.get('type')
+        transcribed_from = body.get('transcribed_from')
 
-    key = f"{type}/{uuid4()}-{name}"
-    new_spell_id = uuid4()
+        # key = f"{type}/{uuid4()}-{name}"
+        new_spell_id = uuid4()
+        key= f"caster/{user_id}/{new_spell_id}"
 
-    grimoire = db.query(Grimoire).filter(Grimoire.user_id == user_id).first()
-    if transcribed_from:
-        spell = db.query(Spell).filter(Spell.id == transcribed_from).first()
-        if not spell:
-            raise HTTPException(status_code=404, detail="Spell doesn't exist")
-        if spell.visibility == 'public' and spell.review_status == 'approved':
-            spell_id = spell.root_spell_id
+        grimoire = db.query(Grimoire).filter(Grimoire.user_id == user_id).first()
+        if transcribed_from:
+            spell = db.query(Spell).filter(Spell.id == transcribed_from).first()
+            if not spell:
+                raise HTTPException(status_code=404, detail="Spell doesn't exist")
+            if spell.visibility == 'public' and spell.review_status == 'approved':
+                spell_id = spell.root_spell_id
+            else:
+                raise HTTPException(status_code=403, detail="Cannot transcribe this spell")
         else:
-            raise HTTPException(status_code=403, detail="Cannot transcribe this spell")
+            spell_id = new_spell_id
+        try:
+            url = generate_presigned_post(key, content_type=type)
+            new_spell = Spell(
+                id = new_spell_id,
+                name = name,
+                type = type,
+                file_path = f"https://{AWS_S3_BUCKET}.s3.amazonaws.com/{key}",
+                visibility = "private",
+                review_status = "none",
+                root_spell_id = spell_id,
+                transcribed_from = transcribed_from
+            )
+
+            if not grimoire:
+                grimoire = Grimoire(user_id=user_id)
+                db.add(grimoire)
+                db.flush()
+                db.refresh(grimoire)
+        
+            spell_grimoire = SpellGrimoire(
+                spell_id = new_spell_id,
+                grimoire_id = grimoire.id
+            )
+
+            db.add(spell_grimoire)
+            db.add(new_spell)
+            db.commit()
+            db.refresh(new_spell)
+            return({'spell': new_spell,'uurl_fields': url})
+
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
     else:
-        spell_id = new_spell_id
-    try:
-        url = generate_presigned_url(key, content_type=type)
-        new_spell = Spell(
-            id = new_spell_id,
-            name = name,
-            type = type,
-            file_path = f"https://{AWS_S3_BUCKET}.s3.amazonaws.com/{key}",
-            visibility = "private",
-            review_status = "none",
-            root_spell_id = spell_id,
-            transcribed_from = transcribed_from
-        )
+        raise HTTPException(status_code=403, detail="Cannot create spells")
 
-        if not grimoire:
-            grimoire = Grimoire(user_id=user_id)
-            db.add(grimoire)
-            db.flush()
-            db.refresh(grimoire)
-    
-        spell_grimoire = SpellGrimoire(
-            spell_id = new_spell_id,
-            grimoire_id = grimoire.id
-        )
-
-        db.add(spell_grimoire)
-        db.add(new_spell)
-        db.commit()
-        db.refresh(new_spell)
-        return({'spell': new_spell,'uploadUrl': url})
-
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/{spell_id}/transcribe")
 async def transcribe(spell_id: UUID, request: Request, db: Session = Depends(get_db)):
