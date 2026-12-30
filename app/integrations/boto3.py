@@ -19,7 +19,7 @@ def upload_file(file_obj, key: str):
     return True
 
 
-def generate_presigned_url(key: str, expires: int = 3600):
+def get_presigned_url(key: str, expires: int = 3600):
     url = s3_client.generate_presigned_url(
         "get_object",
         Params={"Bucket": AWS_S3_BUCKET, "Key": key},
