@@ -46,11 +46,15 @@ async def create_spell(request: Request, db: Session = Depends(get_db)):
 
     grimoire = db.query(Grimoire).filter(Grimoire.user_id == user_id).first()
     if transcribed_from:
+        try:
+            transcribed_from= UUID(transcribed_from)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
         spell = db.query(Spell).filter(Spell.id == transcribed_from).first()
         if not spell:
             raise HTTPException(status_code=404, detail="Spell doesn't exist")
         if spell.visibility == 'public' and spell.review_status == 'approved':
-            spell_id = spell.root_spell_id
+            spell_id = spell.root_spell_id or spell.id
         else:
             raise HTTPException(status_code=403, detail="Cannot transcribe this spell")
     else:

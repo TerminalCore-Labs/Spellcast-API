@@ -41,11 +41,10 @@ class SpellReview(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     reviewed_at = Column(DateTime, nullable=True)
 
-    spell = relationship("Spell")
-Spell.spellreview = relationship(
+    spell = relationship("Spell", back_populates="reviews")
+Spell.reviews = relationship(
     SpellReview,
     back_populates="spell",
-    uselist=False
 )
 
 class SpellGrimoire(Base):
